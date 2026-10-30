@@ -68,6 +68,7 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
+  const packagesLinux = resolvedPlatform === 'linux'
   const policy = !packagesWindows && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
@@ -266,12 +267,24 @@ export function createElectronBuilderConfig(
     },
     // The static AppImage runtime avoids libfuse2. Recheck first launch as a regular user after upgrades.
     ...(resolvedPlatform === 'linux' ? { toolsets: { appimage: '1.0.3' } } : {}),
+    rpm: {
+      packageName: 'deepseek-harness',
+      depends: ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', '(libXtst or libXtst6)', 'xdg-utils',
+        'at-spi2-core', '(libuuid or libuuid1)', 'alsa-lib'],
+    },
+    deb: {
+      depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils',
+        'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'libasound2t64 | libasound2'],
+    },
     linux: {
+      icon: fileURLToPath(new URL('../resources/icon.png', import.meta.url)),
       executableName: 'deepseek-harness',
       executableArgs: [],
-      icon: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)),
+      syncDesktopName: true,
       category: 'Development',
-      target: ['AppImage'],
+      maintainer: 'Infinite Foundation <butterpurse@gmail.com>',
+      synopsis: 'DeepSeek Harness desktop client',
+      target: ['AppImage', 'deb', 'tar.gz', 'rpm'],
     },
     nsis: {
       uninstallDisplayName: '${productName}',
@@ -286,6 +299,10 @@ export function createElectronBuilderConfig(
       differentialPackage: true,
     },
     detectUpdateChannel: false,
-    publish: update === undefined ? null : [{ provider: 'generic', url: update.publicUrl, channel: update.channel }],
+    publish: update === undefined
+      ? (packagesLinux
+        ? [{ provider: 'github', owner: 'butterpurse-dot', repo: 'deepseek-harness-linux', releaseType: 'draft' }]
+        : null)
+      : [{ provider: 'generic', url: update.publicUrl, channel: update.channel }],
   }
 }
