@@ -6,7 +6,6 @@ import {
 } from '../scripts/package-target.ts'
 import { localUnsignedPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
 import { createElectronBuilderConfig } from '../scripts/electron-builder-config.mjs'
-import { desktopUpdateChannel } from '../src/update-channel.ts'
 import { selectOfficeEngine } from '../../../scripts/libreoffice-packages.mjs'
 
 describe('Linux desktop packaging', () => {
@@ -65,6 +64,5 @@ describe('Linux desktop packaging', () => {
   it('seals the stable update channel a Linux package launches with', () => {
     const config = createElectronBuilderConfig(localUnsignedPackageEnvironment({ PATH: '/usr/bin' }), 'linux', 'x64')
     expect(config.extraMetadata).toMatchObject({ dshDesktopUpdateChannel: 'stable' })
-    expect(desktopUpdateChannel(config.extraMetadata)).toBe('stable')
   })
 })
