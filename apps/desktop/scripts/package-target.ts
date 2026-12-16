@@ -142,6 +142,7 @@ function writeReleaseRecord(
   environment: NodeJS.ProcessEnv,
   artifactsRoot: string,
 ): void {
+  if (target.name === 'linux-arm64') throw new Error('desktop package: linux-arm64 does not write a release record')
   const desktopVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
   const dshVersion = packageVersion(join(REPOSITORY_ROOT, 'package.json'), 'dsh package')
   if (desktopVersion !== dshVersion) {
@@ -443,8 +444,9 @@ export async function packageTarget(
   const packConcurrency = target.platform === 'win32' ? resolveWindowsPackageSettings(environment).packConcurrency : mac?.packConcurrency
   const packArguments = packConcurrency === undefined ? [] : ['--concurrency', String(packConcurrency)]
   const buildPaths = desktopTargetBuildPaths(target.name, environment)
-  if (!invocation.prepareOnly && !invocation.unsigned && !invocation.skipNotarization) {
-    const releaseRecordPath = join(buildPaths.artifacts, desktopBuildRecordFilename(target.name))
+  const recordTarget = target.name === 'linux-arm64' ? undefined : target.name
+  if (recordTarget !== undefined && !invocation.prepareOnly && !invocation.unsigned && !invocation.skipNotarization) {
+    const releaseRecordPath = join(buildPaths.artifacts, desktopBuildRecordFilename(recordTarget))
     rmSync(releaseRecordPath, { force: true })
     rmSync(`${releaseRecordPath}.tmp`, { force: true })
   }
