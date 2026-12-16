@@ -13,12 +13,12 @@ manually. It:
 
 1. fetches the newest `dsh-v*` release tag from upstream,
 2. compares it with `apps/desktop/package.json`,
-3. rebases every commit after the first Linux commit onto that tag, rewriting
-   the old author address `butterpurse@gmail.com` to the account's noreply
-   address `248566377+butterpurse-dot@users.noreply.github.com` (the lookup
-   accepts either),
+3. merges that tag into `master` with `git merge -X ours`, so all
+   non-conflicting upstream changes apply and conflicts keep the fork version,
+   then restores the fork-owned manifest fields with
+   `scripts/sync-fork-manifests.mjs`,
 4. runs `pnpm run typecheck` and `pnpm run test:linux`,
-5. force-pushes `master`, moves `v<version>` to the new head, and dispatches
+5. pushes `master`, moves `v<version>` to the merged head, and dispatches
    `linux-desktop.yml` and `linux-desktop-arm64.yml`.
 
 When upstream has no newer release but `master` has release-relevant changes
@@ -26,25 +26,33 @@ since the current tag, it moves the tag and dispatches both release workflows.
 Arch packaging changes are excluded so refreshing the `PKGBUILD` hashes after a
 release does not trigger another release.
 
-If the rebase or verification fails, the workflow opens or updates an
-`upstream-sync` issue and leaves the last release untouched. Fix the conflict
-locally: rebase the Linux commits onto the new tag yourself and push the result
-as branch `sync/resolved-<tag>` (for example `sync/resolved-dsh-v0.2.2-rc.3`),
-then re-run or dispatch the sync. It uses that branch instead of rebasing when
-the branch starts from the tag, is a linear history with no merge commits,
-keeps the Linux release files, and carries no private address; commits that
-became empty because upstream absorbed their changes may be dropped. The usual
-verification still runs before master moves, and a successful sync closes the
-open `upstream-sync` issue. The project has no active maintainer, so a blocked
-sync needs a community contributor.
+Merging is deterministic: upstream changes that do not conflict are
+integrated, conflicts keep the fork side, and the workflow verifies the result
+with typecheck and Linux packaging tests before pushing. A successful sync
+closes the open `upstream-sync` issue and immediately starts both release
+builds. The sync only pushes a normal merge commit; it never force-pushes
+`master`.
+
+If the merge or verification fails, the workflow opens or updates an
+`upstream-sync` issue and leaves the last release untouched. Fix the semantic
+failure on a normal branch, merge it into `master` through the repository's
+normal branch process, and re-run the sync. The project has no active
+maintainer, so a blocked sync needs a community contributor.
+
+The workflow also enforces its workflow allowlist: only the four Linux
+workflows above and GitHub's built-in `dynamic/*` workflows may stay active.
+New upstream-only workflows are disabled instead of being allowed to fail on
+missing secrets or unavailable runners. When no newer upstream release exists,
+the hourly run verifies both release assets are present and published; a
+missing, draft, or incomplete release re-dispatches only the affected build.
 
 The workflow also writes `.github/keepalive` about once a month. That commit
 keeps GitHub from disabling scheduled workflows after 60 days without
 repository activity.
 
-Do not merge upstream `master` into this branch by hand unless the rebase cannot
-be repaired; the workflow assumes a linear series of Linux commits on top of an
-upstream release tag.
+Upstream releases are merged by the sync workflow. Only merge or repair them by
+hand when the automated merge or verification fails and the issue report asks
+for a manual correction.
 
 ### When the sync fails
 
@@ -54,9 +62,9 @@ failures seen so far, and their fixes. People and AI agents both hit them.
 | Symptom | Cause | Fix |
 |---|---|---|
 | Run ends in `startup_failure` with no logs | The repository's Actions policy blocks `actions/checkout` and `actions/setup-node` (for example "local actions only" or "require SHA pinning") | Repository owner: Settings → Actions → General → allow GitHub-owned actions, SHA pinning off. Or `gh api -X PUT repos/<repo>/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=false` and `gh api -X PUT repos/<repo>/actions/permissions/selected-actions -F github_owned_allowed=true -F verified_allowed=false`. Check it with `gh api repos/<repo>/actions/permissions`; it has been reset once without explanation |
-| Rebase step: `Committer identity unknown` | The runner has no git identity | Already fixed: the step sets `github-actions[bot]` as committer |
+| Merge step: `Committer identity unknown` | The runner has no git identity | Already fixed: the step sets `github-actions[bot]` as committer |
 | Push step: `refusing to allow a GitHub App to create or update workflow ... without workflows permission` | Upstream changed `.github/workflows/*`, and the built-in `GITHUB_TOKEN` may not push those files | Add a repository secret `SYNC_TOKEN`: a fine-grained token for this repository only, with Contents and Workflows read/write. The checkout uses it when present |
-| Push step: `GH007: Your push would publish a private email address` | A replayed commit is authored with a private address | The rebase rewrites `butterpurse@gmail.com` to the noreply address. Another private address needs the same treatment in the rebase step. Commit locally with a noreply address too |
+| Push step: `GH007: Your push would publish a private email address` | A commit in the merged history uses a private address | Commit locally with the noreply address `248566377+butterpurse-dot@users.noreply.github.com`; the merge step does not rewrite authors |
 | Refresh Arch hashes: `HTTP 422: Cannot upload assets to an immutable release` | Immutable releases were on. A release published while it is on stays locked: no file can be added, and the release workflow cannot replace it | Owner: `gh api -X DELETE repos/<repo>/immutable-releases`. Releases already locked stay locked; do not delete one, since its tag may not be reusable. The job now commits the `PKGBUILD` first and only warns when the upload fails; arm64 in-app updates skip that version. v0.2.2-rc.1 and its arm64 release are locked |
 | x64 release builds twice | A push made with `SYNC_TOKEN` starts `linux-desktop.yml` through its tag trigger; a `GITHUB_TOKEN` push does not | Already handled: the step skips the explicit x64 dispatch when `SYNC_TOKEN` is set. arm64 is always dispatched |
 
@@ -66,12 +74,11 @@ Rules for whoever fixes it:
   the exact command to the owner rather than change them, and should never
   paste or print a token. To store the token `gh` already uses without showing
   it: `gh auth token | gh secret set SYNC_TOKEN -R <repo>`.
-- Do not push to `master` while a sync run is in progress; its
-  `--force-with-lease` push will then fail.
-- Test a changed rebase step locally before pushing it: run the step's script
-  against a throwaway branch and check `git log --format=%ae <tag>..<branch>`.
-  Use a separate clone: the step's `git config` lines set the bot identity for
-  the whole clone, worktrees included.
+- Do not push to `master` while a sync run is in progress; its normal push
+  will then fail.
+- Test a changed sync step locally before pushing it: run it against a
+  throwaway branch, including `scripts/sync-fork-manifests.mjs` and the YAML
+  parser, and confirm both release workflows can still be dispatched.
 - The workflow closes the open `upstream-sync` issue after a successful sync.
 
 ## Release

@@ -73,19 +73,53 @@ jobs:
           current="${{ steps.compare.outputs.current }}"
           tag="v$current"
           tag_commit="$(git rev-parse -q --verify "$tag^{commit}" || true)"
-          if [ -n "$tag_commit" ] && [ "$tag_commit" = "$(git rev-parse HEAD)" ]; then
-            if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
-              echo "release $tag is current"
-              exit 0
-            fi
-            echo "release $tag is missing; dispatching x64 and arm64"
-            gh workflow run linux-desktop.yml --repo "$GH_REPO" --ref "$tag"
+          if [ -n "$tag_commit" ] && [ "$tag_commit" != "$(git rev-parse HEAD)" ]             && ! git diff --quiet "$tag_commit..HEAD" --               apps/desktop scripts/install-linux.sh package.json pnpm-lock.yaml; then
+            echo "release-relevant changes since $tag"
+            echo "moving $tag to $(git rev-parse --short HEAD) and releasing"
+            git tag -f "$tag" HEAD
+            git push -f origin "$tag"
+            [ -n "$PAT_PUSH" ] || gh workflow run linux-desktop.yml --repo "$GH_REPO" --ref "$tag"
             gh workflow run linux-desktop-arm64.yml --repo "$GH_REPO" --ref master
             exit 0
           fi
-          if [ -n "$tag_commit" ] && git diff --quiet "$tag_commit..HEAD" -- \
-            apps/desktop scripts/install-linux.sh package.json pnpm-lock.yaml; then
-            echo "no release-relevant changes since $tag"
+          release_ready() {
+            local release_tag="$1"
+            shift
+            local release_json
+            release_json="$(gh release view "$release_tag" --repo "$GH_REPO" --json isDraft,assets 2>/dev/null)" || return 1
+            node -e '
+              const release = JSON.parse(process.argv[1])
+              if (release.isDraft) process.exit(1)
+              const names = release.assets.map(asset => asset.name)
+              for (const required of process.argv.slice(2)) {
+                const matched = required.startsWith("*")
+                  ? names.some(name => name.endsWith(required.slice(1)))
+                  : names.includes(required)
+                if (!matched) process.exit(1)
+              }
+            ' "$release_json" "$@"
+          }
+          x64_ready=0
+          arm64_ready=0
+          if release_ready "$tag"             SHA256SUMS.txt install-linux.sh             latest-linux.yml stable-linux.yml             latest-linux-arm64.yml stable-linux-arm64.yml             '*.AppImage' '*.deb' '*.rpm' '*.tar.gz'; then
+            x64_ready=1
+          fi
+          if release_ready "$tag-arm64"             SHA256SUMS.txt install-linux.sh             latest-linux-arm64.yml stable-linux-arm64.yml             '*.AppImage' '*.deb' '*.rpm' '*.tar.gz'; then
+            arm64_ready=1
+          fi
+          if [ "$x64_ready" = "1" ] && [ "$arm64_ready" = "1" ]; then
+            echo "releases for $tag are current"
+            exit 0
+          fi
+          if [ -n "$tag_commit" ]; then
+            if [ "$x64_ready" = "0" ]; then
+              echo "release $tag is missing or incomplete; dispatching x64"
+              gh workflow run linux-desktop.yml --repo "$GH_REPO" --ref "$tag"
+            fi
+            if [ "$arm64_ready" = "0" ]; then
+              echo "release $tag-arm64 is missing or incomplete; dispatching arm64"
+              gh workflow run linux-desktop-arm64.yml --repo "$GH_REPO" --ref master
+            fi
             exit 0
           fi
           echo "moving $tag to $(git rev-parse --short HEAD) and releasing"
@@ -93,63 +127,60 @@ jobs:
           git push -f origin "$tag"
           [ -n "$PAT_PUSH" ] || gh workflow run linux-desktop.yml --repo "$GH_REPO" --ref "$tag"
           gh workflow run linux-desktop-arm64.yml --repo "$GH_REPO" --ref master
-
-      - name: Rebase the Linux commits onto the new release
+      - name: Merge the new upstream release into the fork
         if: steps.compare.outputs.needed == 'true'
+        env:
+          TARGET_TAG: ${{ steps.upstream.outputs.tag }}
+          TARGET_VERSION: ${{ steps.upstream.outputs.version }}
         run: |
-          target="${{ steps.upstream.outputs.tag }}"
-          # Rebase rewrites commits, which needs a committer identity; authors are kept.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/deepseek-ai/deepseek-harness.git
           git fetch --tags --force upstream
-          target_commit="$(git rev-parse "$target^{commit}")"
-          old_email="butterpurse@gmail.com"
-          noreply="248566377+butterpurse-dot@users.noreply.github.com"
-          # The common ancestor is the upstream release master is based on. Using it
-          # avoids depending on author metadata or on how many Linux commits exist.
-          old_base="$(git merge-base master "$target_commit")"
-          if [ "$old_base" = "$target_commit" ]; then
-            echo "::error::master has no commits after $target"
+          target_commit="$(git rev-parse "$TARGET_TAG^{commit}")"
+          # Deterministic integration policy: apply every non-conflicting upstream
+          # change, and keep the fork version wherever both sides changed the same region.
+          if ! git merge --no-ff --no-commit -X ours "$target_commit"; then
+            echo "upstream merge reported conflicts; resolving remaining paths from the fork"
+          fi
+          if [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+            echo "::error::upstream merge did not start"
             exit 1
           fi
-          # A rebase that conflicts can be resolved once, by hand, on a branch named
-          # sync/resolved-<tag>: the Linux commits already rebased onto <tag>. When that
-          # branch exists it replaces the automatic rebase, after these checks.
-          resolved="sync/resolved-$target"
-          if git fetch origin "refs/heads/$resolved:refs/remotes/origin/$resolved" 2>/dev/null; then
-            r="origin/$resolved"
-            git merge-base --is-ancestor "$target_commit" "$r" \
-              || { echo "::error::$resolved is not based on $target"; exit 1; }
-            merges="$(git rev-list --merges "$target_commit..$r")"
-            [ -z "$merges" ] || { echo "::error::$resolved is not a linear rebase onto $target"; exit 1; }
-            # A clean rebase may drop commits whose changes upstream already contains.
-            # Require the Linux release files so a resolution cannot silently lose the fork.
-            for required in \
-              .github/workflows/linux-desktop.yml \
-              .github/workflows/linux-desktop-arm64.yml \
-              .github/workflows/refresh-arch-hashes.yml \
-              .github/workflows/sync-upstream.yml \
-              apps/desktop/tests/linux-packaging.spec.ts \
-              docs/MAINTAINING.md \
-              packaging/arch/PKGBUILD \
-              scripts/install-linux.sh; do
-              git cat-file -e "$r:$required" 2>/dev/null \
-                || { echo "::error::$resolved is missing $required"; exit 1; }
-            done
-            ! git log --format='%ae %ce' "$target_commit..$r" | grep -qF "$old_email" \
-              || { echo "::error::$resolved carries the private address"; exit 1; }
-            echo "using the resolution on $resolved ($(git rev-parse --short "$r"))"
-            git checkout --no-track -B master "$r"
-            exit 0
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            if git cat-file -e ":2:$path" 2>/dev/null; then
+              git checkout --ours -- "$path"
+            else
+              git rm -f -- "$path" >/dev/null 2>&1 || git rm --cached -- "$path" >/dev/null 2>&1 || true
+            fi
+            git add -- "$path"
+          done < <(git diff --name-only --diff-filter=U)
+          node scripts/sync-fork-manifests.mjs "$target_commit"
+          git add package.json apps/desktop/package.json scripts/translation-pairing.manifest.json
+          merged_version="$(node -p "require('./apps/desktop/package.json').version")"
+          if [ "$merged_version" != "$TARGET_VERSION" ]; then
+            echo "::error::merged desktop version $merged_version does not match $TARGET_VERSION"
+            exit 1
           fi
-          echo "rebasing commits after $old_base onto $target ($target_commit)"
-          # GitHub refuses pushes that publish the private address, so Linux
-          # commits move to the account's noreply address as they are replayed.
-          git rebase --onto "$target_commit" "$old_base" master --exec \
-            "[ \"\$(git log -1 --format=%ae)\" != '$old_email' ] || git commit --amend --no-edit --quiet --author=\"\$(git log -1 --format=%an) <$noreply>\""
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::unmerged paths remain after resolution"
+            exit 1
+          fi
+          for required in \
+            .github/workflows/linux-desktop.yml \
+            .github/workflows/linux-desktop-arm64.yml \
+            .github/workflows/refresh-arch-hashes.yml \
+            .github/workflows/sync-upstream.yml \
+            apps/desktop/tests/linux-packaging.spec.ts \
+            docs/MAINTAINING.md \
+            packaging/arch/PKGBUILD \
+            scripts/install-linux.sh; do
+            [ -e "$required" ] || { echo "::error::merge removed $required"; exit 1; }
+          done
+          git commit -m "Merge upstream release $TARGET_TAG into the Linux fork"
 
-      - name: Verify the rebased tree
+      - name: Verify the merged tree
         if: steps.compare.outputs.needed == 'true'
         run: |
           pnpm install --frozen-lockfile
@@ -162,13 +193,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${{ steps.upstream.outputs.version }}"
-          git push --force-with-lease origin master
+          git push origin master
           git tag -f "v$version" HEAD
           git push -f origin "v$version"
           [ -n "$PAT_PUSH" ] || gh workflow run linux-desktop.yml --repo "$GH_REPO" --ref "v$version"
           gh workflow run linux-desktop-arm64.yml --repo "$GH_REPO" --ref master
 
-      - name: Close the resolved upstream-sync issue
+      - name: Close the upstream-sync issue
         if: success() && steps.compare.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -177,6 +208,23 @@ jobs:
           if [ -n "$existing" ]; then
             gh issue close "$existing" --repo "$GH_REPO" --comment "Upstream sync to ${{ steps.upstream.outputs.tag }} succeeded: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           fi
+
+      - name: Enforce the fork workflow allowlist
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate "repos/$GH_REPO/actions/workflows?per_page=100" --jq '.workflows[] | [.id, .path, .state] | @tsv' |
+          while IFS=$'\t' read -r id path state; do
+            [ "$state" = "active" ] || continue
+            case "$path" in
+              .github/workflows/linux-desktop.yml|.github/workflows/linux-desktop-arm64.yml|.github/workflows/refresh-arch-hashes.yml|.github/workflows/sync-upstream.yml|dynamic/*) ;;
+              *)
+                gh api -X PUT "repos/$GH_REPO/actions/workflows/$id/disable" >/dev/null
+                echo "disabled upstream workflow $path"
+                ;;
+            esac
+          done
 
       - name: Keep scheduled workflows enabled
         if: steps.compare.outputs.needed != 'true'

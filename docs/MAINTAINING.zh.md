@@ -10,17 +10,21 @@
 
 1. 获取上游最新的 `dsh-v*` 发布 tag；
 2. 与 `apps/desktop/package.json` 比较；
-3. 把首个 Linux 提交之后的每个提交 rebase 到该 tag，同时把旧作者地址 `butterpurse@gmail.com` 改写为账号的 noreply 地址 `248566377+butterpurse-dot@users.noreply.github.com`（查找时两者都接受）；
+3. 使用 `git merge -X ours` 把该 tag 合并进 `master`：不冲突的上游改动全部合入，冲突处保留本分支版本，然后用 `scripts/sync-fork-manifests.mjs` 恢复本分支拥有的 package 清单字段；
 4. 运行 `pnpm run typecheck` 和 `pnpm run test:linux`；
-5. 强制推送 `master`，把 `v<version>` 移动到新 HEAD，并派发 `linux-desktop.yml` 和 `linux-desktop-arm64.yml`。
+5. 推送 `master`，把 `v<version>` 移动到合并后的 HEAD，并派发 `linux-desktop.yml` 和 `linux-desktop-arm64.yml`。
 
 当上游没有新版本，但 `master` 自当前 tag 以来有与发布相关的改动时，它会移动 tag 并派发两个发布工作流。Arch 打包改动被排除，因此发布后刷新 `PKGBUILD` 校验和不会再次触发发布。
 
-如果 rebase 或验证失败，工作流会打开或更新 `upstream-sync` issue，并保留上一个发布。请在本地修复冲突：自行把 Linux 提交 rebase 到新 tag 上，将结果推送到分支 `sync/resolved-<tag>`（例如 `sync/resolved-dsh-v0.2.2-rc.3`），然后重新运行或手动派发同步。当该分支从 tag 开始、是线性历史且没有 merge 提交、保留 Linux 发布文件且不含私有地址时，工作流会使用该分支而不是自动 rebase；如果某个提交的改动已被上游吸收而变空，可以丢弃该提交。常规验证仍会在移动 master 前运行，同步成功后会自动关闭打开的 `upstream-sync` issue。项目没有常驻维护者，因此被阻塞的同步需要社区贡献者。
+合并是确定性的：不冲突的上游改动全部合入，冲突处保留本分支版本；工作流在推送前会运行 typecheck 和 Linux 打包测试来验证结果。同步成功后会自动关闭打开的 `upstream-sync` issue，并立即启动两个发布构建。同步只推送普通的 merge 提交，绝不强制推送 `master`。
+
+如果合并或验证失败，工作流会打开或更新 `upstream-sync` issue，并保留上一个发布。请在普通分支上修复语义冲突，按仓库正常的合并流程合入 `master`，然后重新运行同步。项目没有常驻维护者，因此被阻塞的同步需要社区贡献者。
+
+工作流还会执行自己的 workflow 白名单：只允许上述四个 Linux 工作流和 GitHub 内置的 `dynamic/*` 工作流保持启用。新加入的上游专用工作流会被禁用，避免它们因缺少 secret 或 runner 而产生失败的定时任务。当没有更新的上游发布时，每小时运行会确认两个 release 的资产完整且已发布；缺失、草稿或不完整的 release 只会重新派发受影响的构建。
 
 工作流还会大约每月写入 `.github/keepalive`。该提交可防止 GitHub 在仓库 60 天无活动后禁用定时工作流。
 
-除非 rebase 无法修复，否则不要手动把上游 `master` 合并到此分支；工作流假定 Linux 提交线性地叠加在上游发布 tag 之上。
+上游发布由同步工作流自动合并。只有在自动合并或验证失败、且 issue 要求手动修正时，才手动合并或修复。
 
 ### 同步失败时
 
@@ -29,17 +33,17 @@
 | 现象 | 原因 | 修复 |
 |---|---|---|
 | 运行以 `startup_failure` 结束且没有日志 | 仓库的 Actions 策略阻止了 `actions/checkout` 和 `actions/setup-node`（例如“仅本地 actions”或“要求 SHA 固定”） | 仓库所有者：Settings → Actions → General → 允许 GitHub 官方 actions，关闭 SHA 固定。或运行 `gh api -X PUT repos/<repo>/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=false` 和 `gh api -X PUT repos/<repo>/actions/permissions/selected-actions -F github_owned_allowed=true -F verified_allowed=false`。用 `gh api repos/<repo>/actions/permissions` 检查；该设置曾被不明原因重置过一次 |
-| Rebase 步骤：`Committer identity unknown` | runner 没有 git 身份 | 已修复：该步骤把 `github-actions[bot]` 设为 committer |
+| 合并步骤：`Committer identity unknown` | runner 没有 git 身份 | 已修复：该步骤把 `github-actions[bot]` 设为 committer |
 | Push 步骤：`refusing to allow a GitHub App to create or update workflow ... without workflows permission` | 上游修改了 `.github/workflows/*`，内置的 `GITHUB_TOKEN` 不能推送这些文件 | 添加仓库 secret `SYNC_TOKEN`：仅限本仓库的 fine-grained token，Contents 和 Workflows 读写权限。存在时 checkout 会使用它 |
-| Push 步骤：`GH007: Your push would publish a private email address` | 重放的提交使用了私有邮箱作为作者 | rebase 会把 `butterpurse@gmail.com` 改写为 noreply 地址。其他私有地址需要在 rebase 步骤中同样处理。本地提交也请使用 noreply 地址 |
+| Push 步骤：`GH007: Your push would publish a private email address` | 合并后的历史中有提交使用私有邮箱 | 本地提交请使用 noreply 地址 `248566377+butterpurse-dot@users.noreply.github.com`；合并步骤不会改写作者 |
 | Refresh Arch hashes：`HTTP 422: Cannot upload assets to an immutable release` | 开启了不可变发布（immutable releases）。开启期间发布的 release 会被锁定：不能再添加文件，发布工作流也无法替换它 | 所有者：`gh api -X DELETE repos/<repo>/immutable-releases`。已锁定的 release 仍保持锁定；不要删除它，因为其 tag 可能无法再使用。该任务现在先提交 `PKGBUILD`，上传失败时只给出警告；arm64 应用内更新会跳过该版本。v0.2.2-rc.1 及其 arm64 release 已被锁定 |
 | x64 发布构建了两次 | 用 `SYNC_TOKEN` 推送会通过 tag 触发器启动 `linux-desktop.yml`；用 `GITHUB_TOKEN` 推送不会 | 已处理：设置了 `SYNC_TOKEN` 时，该步骤跳过显式的 x64 派发。arm64 总会被派发 |
 
 修复者须知：
 
 - 仓库设置和 secret 归所有者管理。Agent 应把确切命令交给所有者执行，而不是自己修改，也绝不要粘贴或打印 token。要在不显示的情况下保存 `gh` 已在使用的 token：`gh auth token | gh secret set SYNC_TOKEN -R <repo>`。
-- 同步运行期间不要推送 `master`，否则它的 `--force-with-lease` 推送会失败。
-- 推送修改后的 rebase 步骤前先在本地测试：在临时分支上运行该步骤的脚本，并检查 `git log --format=%ae <tag>..<branch>`。请使用单独的 clone：该步骤的 `git config` 会为整个 clone（包括 worktree）设置 bot 身份。
+- 同步运行期间不要推送 `master`，否则它的普通推送会失败。
+- 推送修改后的同步步骤前先在临时分支上本地测试，包括 `scripts/sync-fork-manifests.mjs` 和 YAML 解析，并确认两个发布工作流仍可被派发。
 - 同步成功后，工作流会自动关闭打开的 `upstream-sync` issue。
 
 ## 发布
