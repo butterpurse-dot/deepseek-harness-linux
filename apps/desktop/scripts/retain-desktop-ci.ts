@@ -26,7 +26,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
  */
 export function resolveDesktopRetentionRunner(env: NodeJS.ProcessEnv): string {
   const target = resolveDesktopBuildTarget(env)
-  if (target === 'linux-x64' || target === 'linux-arm64') throw new Error('desktop retention: Linux packages publish directly from their workflow')
+  if (target === 'linux-arm64') throw new Error('desktop retention: linux-arm64 publishes from its own workflow')
   const routes = desktopPublishRunnersSchema.parse(JSON.parse(required(env, 'DESKTOP_PUBLISH_RUNNERS')))
   const route = routes[required(env, 'RUNNER_NAME')]
   if (!route || !route.target.includes(target)
@@ -44,7 +44,7 @@ export function resolveDesktopRetentionRunner(env: NodeJS.ProcessEnv): string {
  */
 export async function retainDesktopCi(env: NodeJS.ProcessEnv, appRoot = resolve(import.meta.dirname, '..')): Promise<string> {
   const target = resolveDesktopBuildTarget(env)
-  if (target === 'linux-x64' || target === 'linux-arm64') throw new Error('desktop retention: Linux packages publish directly from their workflow')
+  if (target === 'linux-arm64') throw new Error('desktop retention: linux-arm64 publishes from its own workflow')
   const runnerLabel = resolveDesktopRetentionRunner(env)
   const windows = target === 'win-x64'
   const linux = target === 'linux-x64'
