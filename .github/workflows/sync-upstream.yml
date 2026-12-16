@@ -106,12 +106,13 @@ jobs:
           target_commit="$(git rev-parse "$target^{commit}")"
           old_email="butterpurse@gmail.com"
           noreply="248566377+butterpurse-dot@users.noreply.github.com"
-          first="$(git log --reverse --format='%H %ae' master | awk -v a="$old_email" -v b="$noreply" '$2==a || $2==b {print $1; exit}')"
-          if [ -z "$first" ]; then
-            echo "::error::cannot locate the first Linux commit on master"
+          # The common ancestor is the upstream release master is based on. Using it
+          # avoids depending on author metadata or on how many Linux commits exist.
+          old_base="$(git merge-base master "$target_commit")"
+          if [ "$old_base" = "$target_commit" ]; then
+            echo "::error::master has no commits after $target"
             exit 1
           fi
-          old_base="$(git rev-parse "$first^")"
           # A rebase that conflicts can be resolved once, by hand, on a branch named
           # sync/resolved-<tag>: the Linux commits already rebased onto <tag>. When that
           # branch exists it replaces the automatic rebase, after these checks.
@@ -120,8 +121,22 @@ jobs:
             r="origin/$resolved"
             git merge-base --is-ancestor "$target_commit" "$r" \
               || { echo "::error::$resolved is not based on $target"; exit 1; }
-            missing="$(comm -23 <(git log --format=%s "$old_base..master" | sort -u) <(git log --format=%s "$target_commit..$r" | sort -u))"
-            [ -z "$missing" ] || { echo "::error::$resolved lacks master commits:"; echo "$missing"; exit 1; }
+            merges="$(git rev-list --merges "$target_commit..$r")"
+            [ -z "$merges" ] || { echo "::error::$resolved is not a linear rebase onto $target"; exit 1; }
+            # A clean rebase may drop commits whose changes upstream already contains.
+            # Require the Linux release files so a resolution cannot silently lose the fork.
+            for required in \
+              .github/workflows/linux-desktop.yml \
+              .github/workflows/linux-desktop-arm64.yml \
+              .github/workflows/refresh-arch-hashes.yml \
+              .github/workflows/sync-upstream.yml \
+              apps/desktop/tests/linux-packaging.spec.ts \
+              docs/MAINTAINING.md \
+              packaging/arch/PKGBUILD \
+              scripts/install-linux.sh; do
+              git cat-file -e "$r:$required" 2>/dev/null \
+                || { echo "::error::$resolved is missing $required"; exit 1; }
+            done
             ! git log --format='%ae %ce' "$target_commit..$r" | grep -qF "$old_email" \
               || { echo "::error::$resolved carries the private address"; exit 1; }
             echo "using the resolution on $resolved ($(git rev-parse --short "$r"))"
@@ -152,6 +167,16 @@ jobs:
           git push -f origin "v$version"
           [ -n "$PAT_PUSH" ] || gh workflow run linux-desktop.yml --repo "$GH_REPO" --ref "v$version"
           gh workflow run linux-desktop-arm64.yml --repo "$GH_REPO" --ref master
+
+      - name: Close the resolved upstream-sync issue
+        if: success() && steps.compare.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          existing="$(gh issue list --repo "$GH_REPO" --label upstream-sync --state open --json number --jq '.[0].number' || true)"
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" --repo "$GH_REPO" --comment "Upstream sync to ${{ steps.upstream.outputs.tag }} succeeded: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi
 
       - name: Keep scheduled workflows enabled
         if: steps.compare.outputs.needed != 'true'

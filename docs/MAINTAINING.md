@@ -30,10 +30,13 @@ If the rebase or verification fails, the workflow opens or updates an
 `upstream-sync` issue and leaves the last release untouched. Fix the conflict
 locally: rebase the Linux commits onto the new tag yourself and push the result
 as branch `sync/resolved-<tag>` (for example `sync/resolved-dsh-v0.2.2-rc.3`),
-then re-run the sync. It uses that branch instead of rebasing when the branch
-starts from the tag, holds every Linux commit on master (matched by subject) and
-carries no private address; the usual verification still runs before master moves. The project has no
-active maintainer, so a blocked sync needs a community contributor.
+then re-run or dispatch the sync. It uses that branch instead of rebasing when
+the branch starts from the tag, is a linear history with no merge commits,
+keeps the Linux release files, and carries no private address; commits that
+became empty because upstream absorbed their changes may be dropped. The usual
+verification still runs before master moves, and a successful sync closes the
+open `upstream-sync` issue. The project has no active maintainer, so a blocked
+sync needs a community contributor.
 
 The workflow also writes `.github/keepalive` about once a month. That commit
 keeps GitHub from disabling scheduled workflows after 60 days without
@@ -69,7 +72,7 @@ Rules for whoever fixes it:
   against a throwaway branch and check `git log --format=%ae <tag>..<branch>`.
   Use a separate clone: the step's `git config` lines set the bot identity for
   the whole clone, worktrees included.
-- After a successful run, close the open `upstream-sync` issue.
+- The workflow closes the open `upstream-sync` issue after a successful sync.
 
 ## Release
 

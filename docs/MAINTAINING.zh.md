@@ -16,7 +16,7 @@
 
 当上游没有新版本，但 `master` 自当前 tag 以来有与发布相关的改动时，它会移动 tag 并派发两个发布工作流。Arch 打包改动被排除，因此发布后刷新 `PKGBUILD` 校验和不会再次触发发布。
 
-如果 rebase 或验证失败，工作流会打开或更新 `upstream-sync` issue，并保留上一个发布。请在本地修复冲突，推送修正后的提交，然后重新运行同步。项目没有常驻维护者，因此被阻塞的同步需要社区贡献者。
+如果 rebase 或验证失败，工作流会打开或更新 `upstream-sync` issue，并保留上一个发布。请在本地修复冲突：自行把 Linux 提交 rebase 到新 tag 上，将结果推送到分支 `sync/resolved-<tag>`（例如 `sync/resolved-dsh-v0.2.2-rc.3`），然后重新运行或手动派发同步。当该分支从 tag 开始、是线性历史且没有 merge 提交、保留 Linux 发布文件且不含私有地址时，工作流会使用该分支而不是自动 rebase；如果某个提交的改动已被上游吸收而变空，可以丢弃该提交。常规验证仍会在移动 master 前运行，同步成功后会自动关闭打开的 `upstream-sync` issue。项目没有常驻维护者，因此被阻塞的同步需要社区贡献者。
 
 工作流还会大约每月写入 `.github/keepalive`。该提交可防止 GitHub 在仓库 60 天无活动后禁用定时工作流。
 
@@ -40,7 +40,7 @@
 - 仓库设置和 secret 归所有者管理。Agent 应把确切命令交给所有者执行，而不是自己修改，也绝不要粘贴或打印 token。要在不显示的情况下保存 `gh` 已在使用的 token：`gh auth token | gh secret set SYNC_TOKEN -R <repo>`。
 - 同步运行期间不要推送 `master`，否则它的 `--force-with-lease` 推送会失败。
 - 推送修改后的 rebase 步骤前先在本地测试：在临时分支上运行该步骤的脚本，并检查 `git log --format=%ae <tag>..<branch>`。请使用单独的 clone：该步骤的 `git config` 会为整个 clone（包括 worktree）设置 bot 身份。
-- 运行成功后，关闭打开的 `upstream-sync` issue。
+- 同步成功后，工作流会自动关闭打开的 `upstream-sync` issue。
 
 ## 发布
 
