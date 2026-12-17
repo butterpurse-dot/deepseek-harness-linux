@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-root",
-  "version": "0.3.0-rc.3",
+  "version": "0.3.0-rc.4",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -245,7 +245,6 @@
     "gen-provider-data": "tsx packages/llm/llm-pi-ai/scripts/gen-provider-data.ts",
     "verify-provider-data": "tsx packages/llm/llm-pi-ai/scripts/gen-provider-data.ts --check",
     "verify-product-use": "tsx scripts/verify-product-use.ts",
-    "package:desktop:linux:x64": "pnpm --filter @deepseek-ai/dsh-desktop run package:linux:x64",
     "package:desktop:linux:arm64": "pnpm --filter @deepseek-ai/dsh-desktop run package:linux:arm64",
     "test:linux": "vitest run apps/desktop/tests/desktop-build-paths.spec.ts apps/desktop/tests/linux-packaging.spec.ts apps/desktop/tests/update-coordinator.spec.ts"
   },
