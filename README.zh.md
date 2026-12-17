@@ -18,6 +18,8 @@
 
 [English](README.md) | 中文
 
+> **本仓库是正式仓库：** [butterpurse-dot/deepseek-harness-linux](https://github.com/butterpurse-dot/deepseek-harness-linux)。其他同名仓库或 fork 均为独立项目；只有本仓库发布的 release 由本项目测试和支持。
+
 为官方 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面端提供社区 Linux 打包。这是一个下游构建，不是 DeepSeek 官方项目。
 
 上游桌面端只发布 macOS 和 Windows 版本。本仓库增加 Linux 目标，发布 **AppImage**、**`.deb`**、**`.rpm`** 和 **`.tar.gz`**，覆盖 x64 与 arm64；AppImage 通过 `electron-updater` 和 GitHub Releases 自动更新。
@@ -28,7 +30,7 @@
 - **x64 与 arm64** 双架构，arm64 单独发布。
 - **AppImage 自动更新**，以及带校验和验证的 `dsh-update` 命令行更新器。
 - **一条命令安装**，每个版本都发布 `SHA256SUMS.txt`。
-- **每小时同步上游**，自动 rebase、测试并发布。
+- **每小时同步上游**，自动合并、测试并发布。
 
 ## 安装
 

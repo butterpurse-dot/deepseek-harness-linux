@@ -18,6 +18,8 @@
 
 English | [中文](README.zh.md)
 
+> **Canonical repository:** [butterpurse-dot/deepseek-harness-linux](https://github.com/butterpurse-dot/deepseek-harness-linux). Other repositories and forks with the same name are independent; only releases published here are tested and supported by this project.
+
 Community Linux packaging for the official [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) desktop app. This is a downstream fork, not an official DeepSeek project.
 
 The upstream desktop app is packaged for macOS and Windows only. This fork adds a Linux release target and publishes **AppImage**, **`.deb`**, **`.rpm`**, and **`.tar.gz`** builds for x64 and arm64, with AppImage auto-update through `electron-updater` and GitHub Releases.
@@ -28,7 +30,7 @@ The upstream desktop app is packaged for macOS and Windows only. This fork adds 
 - **x64 and arm64** artifacts, with a separate arm64 release.
 - **AppImage auto-update** and a `dsh-update` terminal updater with checksum verification.
 - **One-command installer** and a published `SHA256SUMS.txt` for every release.
-- **Hourly upstream sync** that rebases, tests, and releases automatically.
+- **Hourly upstream sync** that merges, tests, and releases automatically.
 
 ## Install
 
